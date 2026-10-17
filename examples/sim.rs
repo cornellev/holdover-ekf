@@ -2,7 +2,7 @@ use std::time::{Duration, Instant};
 
 use holdover_ekf::ekf::estimator::{EKF, Tuning};
 use holdover_ekf::ekf::model::{wrap_pi, Vec5, StateEnum};
-use sensor_defs::{GPS, IMU};
+use sensor_defs::{GPS, IMU, Reject};
 use map_3d::{enu2geodetic, Ellipsoid};
 use rand::{rngs::StdRng, SeedableRng};
 use rand_distr::{Distribution, Normal};
@@ -102,9 +102,12 @@ fn main() {
         });
 
         let tic = Instant::now();
-        let _ = ekf.on_imu(&imu); // NotRunning until we have a heading
-        if let Some(fix) = &gps {
-            ekf.on_gps(fix).expect("GPS update failed");
+        match ekf.handle(&imu.into()) {
+            Ok(()) | Err(Reject::NotRunning) => {}
+            Err(e) => panic!("IMU rejected at t = {t:.2} s: {e}"),
+        }
+        if let Some(fix) = gps {
+            ekf.handle(&fix.into()).expect("GPS update failed");
         }
         filter_time += tic.elapsed();
 

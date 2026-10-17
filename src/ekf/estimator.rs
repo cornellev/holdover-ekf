@@ -1,5 +1,5 @@
 use nalgebra::{SMatrix, SVector};
-use sensor_defs::{GPS, IMU, Propagate, Reject, Update};
+use sensor_defs::{GPS, IMU, Measurement, Propagate, Reject, Update};
 
 use crate::ekf::filter::update;
 use crate::ekf::model::{predict, Mat5, ProcessNoise, Vec5};
@@ -127,6 +127,15 @@ impl EKF {
     pub fn on_gps(&mut self, fix: &GPS) -> Result<(), Reject> {
         self.update(fix)
     }
+
+    /// Route a reading from a mixed stream to its sensor's handler.
+    pub fn handle(&mut self, m: &Measurement) -> Result<(), Reject> {
+        match m {
+            Measurement::IMU(imu) => self.on_imu(imu),
+            Measurement::GPS(fix) => self.on_gps(fix),
+        }
+    }
+
 }
 
 impl Propagate<IMU> for EKF {
@@ -286,6 +295,25 @@ mod tests {
         // Assert north of lower variance is better, along with east
         assert!((est_pos1[0] - original_pos[0]).abs() < (est_pos2[0] - original_pos[0]).abs());
         assert!(p1.at(StateEnum::Pn, StateEnum::Pn) < p2.at(StateEnum::Pn, StateEnum::Pn));
+        Ok(())
+    }
+
+    #[test]
+    fn handle_matches_direct_calls() -> Result<(), Box<dyn Error>> {
+        let mut direct = running_ekf()?;
+        let mut routed = running_ekf()?;
+        for k in 1..=50 {
+            let t_ns = S + k * 10_000_000;
+            let imu = IMU::new(t_ns, [0.0, 0.0, 0.05], [0.0, 1.0, 0.0])?;
+            direct.on_imu(&imu)?;
+            routed.handle(&imu.into())?;
+            if k % 10 == 0 {
+                let fix = fix(t_ns, 2e-4 + k as f64 * 1e-6)?;
+                direct.on_gps(&fix)?;
+                routed.handle(&fix.into())?;
+            }
+        }
+        assert_eq!(direct.estimate(), routed.estimate());
         Ok(())
     }
 
