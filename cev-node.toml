@@ -6,7 +6,7 @@ description = "5 state temporary EKF [P_e, P_n, Psi, V, B_w] on IMU + GPS"
 modes = ["teleop", "autonomous", "efficiency"]
 
 [run]
-package = ["holdover-ekf"]
+package = "holdover-ekf"
 
 [compute]
 device = "cpu"
