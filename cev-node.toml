@@ -1,0 +1,31 @@
+# Node contract: what holdover-ekf promises the rest of the stack that it has.
+# Read by `cev check` in rust-autonomy-stack root.
+contract_version = 1
+role = "estimation"
+description = "5 state temporary EKF [P_e, P_n, Psi, V, B_w] on IMU + GPS"
+modes = ["teleop", "autonomous", "efficiency"]
+
+[run]
+package = ["holdover-ekf"]
+
+[compute]
+device = "cpu"
+
+[[inputs]]
+topic = "sensors/imu"
+type = "IMU"
+min_rate_hz = 200.0
+
+[[inputs]]
+topic = "sensors/gps"
+type = "GPS"
+min_rate_hz = 20.0
+
+[[outputs]]
+topic = "estimation/state"
+type = "StateEstimate"
+rate_hz = 200.0
+
+[[metrics]]
+name = "NIS"
+when = ["sim", "real"]
