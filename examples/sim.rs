@@ -1,10 +1,10 @@
 use std::time::{Duration, Instant};
 
 use holdover_ekf::ekf::estimator::{EKF, Tuning};
-use holdover_ekf::ekf::model::{wrap_pi, Vec5, StateEnum};
+use holdover_ekf::ekf::model::{StateEnum, Vec5, wrap_pi};
 use holdover_ekf::ekf::msg::{GPSFix, IMU};
-use map_3d::{enu2geodetic, Ellipsoid};
-use rand::{rngs::StdRng, SeedableRng};
+use map_3d::{Ellipsoid, enu2geodetic};
+use rand::{SeedableRng, rngs::StdRng};
 use rand_distr::{Distribution, Normal};
 
 const LAT0: f64 = 37.4;
@@ -25,11 +25,20 @@ fn yaw_rate(t: f64) -> f64 {
 
 fn to_fix(t: f64, e: f64, n: f64) -> GPSFix {
     let (lat, lon, alt) = enu2geodetic(
-        e, n, 0.0, 
-        LAT0.to_radians(), LON0.to_radians(), ALT0,
-        Ellipsoid::WGS84
+        e,
+        n,
+        0.0,
+        LAT0.to_radians(),
+        LON0.to_radians(),
+        ALT0,
+        Ellipsoid::WGS84,
     );
-    GPSFix { t, lat: lat.to_degrees(), lon: lon.to_degrees(), alt }
+    GPSFix {
+        t,
+        lat: lat.to_degrees(),
+        lon: lon.to_degrees(),
+        alt,
+    }
 }
 
 #[derive(Default)]
@@ -49,10 +58,12 @@ impl Stats {
     }
 }
 
-
 fn main() {
     let tuning = Tuning::default();
-    let seed = std::env::args().nth(1).and_then(|a| a.parse().ok()).unwrap_or(42);
+    let seed = std::env::args()
+        .nth(1)
+        .and_then(|a| a.parse().ok())
+        .unwrap_or(42);
     let mut rng = StdRng::seed_from_u64(seed);
     let gyro_noise = Normal::new(0.0, tuning.q.sigma_omega / DT.sqrt()).unwrap(); // density 
     // -> per sample
@@ -70,8 +81,10 @@ fn main() {
     let mut filter_time = Duration::ZERO;
     let n_steps = (T_END / DT) as usize;
 
-
-    println!("{:>6} {:>9} {:>9} {:>9} {:>10} {:>9}", "t[s]", "pos_err", "psi_err", "v_err", "b_w", "sigma_pos");
+    println!(
+        "{:>6} {:>9} {:>9} {:>9} {:>10} {:>9}",
+        "t[s]", "pos_err", "psi_err", "v_err", "b_w", "sigma_pos"
+    );
 
     for k in 0..n_steps {
         let t = k as f64 * DT;
@@ -106,10 +119,9 @@ fn main() {
         }
         filter_time += tic.elapsed();
 
-        let (Some((x,p)), Some((oe, on))) = (ekf.estimate(), origin_offset) else {
+        let (Some((x, p)), Some((oe, on))) = (ekf.estimate(), origin_offset) else {
             continue;
         };
-
 
         let mut err = truth - x;
         err[StateEnum::Pe] -= oe;
@@ -117,7 +129,11 @@ fn main() {
         err[StateEnum::Psi] = wrap_pi(err[StateEnum::Psi]);
         let pos_err = err.fixed_rows::<2>(0).norm();
 
-        let stats = if in_outage { &mut holdover } else { &mut nominal };
+        let stats = if in_outage {
+            &mut holdover
+        } else {
+            &mut nominal
+        };
         stats.sq_pos += pos_err.powi(2);
         stats.n += 1;
         if t > 10.0 {
@@ -131,20 +147,30 @@ fn main() {
         }
 
         if k % 1000 == 0 {
-            let sig_pos = (p[(0,0)] + p[(1,1)]).sqrt();
+            let sig_pos = (p[(0, 0)] + p[(1, 1)]).sqrt();
             println!(
-            "{t:6.1} {pos_err:9.3} {:9.4} {:9.3} {:10.2e} {sig_pos:9.3}",
-                err[StateEnum::Psi], err[StateEnum::V], x[StateEnum::Bw],
+                "{t:6.1} {pos_err:9.3} {:9.4} {:9.3} {:10.2e} {sig_pos:9.3}",
+                err[StateEnum::Psi],
+                err[StateEnum::V],
+                x[StateEnum::Bw],
             );
         }
-
     }
 
-    println!("\nnominal : pos RMSE {:.3} m, mean NEES {:.2} (dof 5)", nominal.rmse(), nominal.mean_nees());
+    println!(
+        "\nnominal : pos RMSE {:.3} m, mean NEES {:.2} (dof 5)",
+        nominal.rmse(),
+        nominal.mean_nees()
+    );
     println!(
         "holdover: pos RMSE {:.3} m, max {:.3} m over {:.0} s, mean NEES {:.2}",
-        holdover.rmse(), max_holdover_err, OUTAGE.1 - OUTAGE.0, holdover.mean_nees()
+        holdover.rmse(),
+        max_holdover_err,
+        OUTAGE.1 - OUTAGE.0,
+        holdover.mean_nees()
     );
-    println!("filter : {:.2} us/setep", filter_time.as_secs_f64() * 1e6 / n_steps as f64);
-
+    println!(
+        "filter : {:.2} us/setep",
+        filter_time.as_secs_f64() * 1e6 / n_steps as f64
+    );
 }

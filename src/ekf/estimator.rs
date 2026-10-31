@@ -1,10 +1,10 @@
 use nalgebra::{SMatrix, SVector};
 
 use crate::ekf::filter::update;
-use crate::ekf::model::{predict, Mat5, ProcessNoise, Vec5};
+use crate::ekf::model::{Mat5, ProcessNoise, Vec5, predict};
 use crate::ekf::msg::{GPSFix, IMU};
 use crate::ekf::sensors::{
-    gps_h, gps_jacobian, gps_r, imu_h, imu_jacobian, imu_r, GPSNoise, IMUNoise, Origin, Vec1, Vec2
+    GPSNoise, IMUNoise, Origin, Vec1, Vec2, gps_h, gps_jacobian, gps_r, imu_h, imu_jacobian, imu_r,
 };
 
 #[derive(Debug, Clone, Copy)]
@@ -12,7 +12,7 @@ pub struct Tuning {
     pub q: ProcessNoise,
     pub gps: GPSNoise,
     pub imu: IMUNoise,
-    pub sigma_b0: f64, // initial gyro bias std [rad/s]
+    pub sigma_b0: f64,     // initial gyro bias std [rad/s]
     pub min_baseline: f64, // metres driven before heading is initalized
 }
 
@@ -56,10 +56,10 @@ impl Running {
             var_gps,
             2.0 * var_gps / len.powi(2),
             2.0 * var_gps / dt.powi(2),
-            tun.sigma_b0.powi(2)
+            tun.sigma_b0.powi(2),
         ));
 
-        Self { origin, x, p, t}
+        Self { origin, x, p, t }
     }
 
     fn advance_to(&mut self, t: f64, gyro_z: f64, q: &ProcessNoise) -> Result<(), Reject> {
@@ -91,7 +91,11 @@ impl Running {
 #[expect(clippy::large_enum_variant, reason = "one long-lived instance")]
 enum Phase {
     AwaitingFix,
-    AwaitingMotion { origin: Origin, first: Vec2, t0: f64 },
+    AwaitingMotion {
+        origin: Origin,
+        first: Vec2,
+        t0: f64,
+    },
     Running(Running),
 }
 
@@ -104,7 +108,11 @@ pub struct EKF {
 
 impl EKF {
     pub fn new(tuning: Tuning) -> Self {
-        Self { tuning, gyro_z: 0.0, phase: Phase::AwaitingFix }
+        Self {
+            tuning,
+            gyro_z: 0.0,
+            phase: Phase::AwaitingFix,
+        }
     }
 
     pub fn estimate(&self) -> Option<(&Vec5, &Mat5)> {
@@ -142,7 +150,7 @@ impl EKF {
                 };
                 Ok(())
             }
-            Phase::AwaitingMotion { origin, first, t0} => {
+            Phase::AwaitingMotion { origin, first, t0 } => {
                 let z = origin.to_enu(fix);
                 if (z - *first).norm() >= self.tuning.min_baseline && fix.t > *t0 {
                     let run = Running::from_two_fixes(*origin, *first, *t0, z, fix.t, &self.tuning);
@@ -153,7 +161,12 @@ impl EKF {
             Phase::Running(run) => {
                 run.advance_to(fix.t, self.gyro_z, &self.tuning.q)?;
                 let z = run.origin.to_enu(fix);
-                run.correct(&z, &gps_h(&run.x), &gps_jacobian(), &gps_r(&self.tuning.gps))
+                run.correct(
+                    &z,
+                    &gps_h(&run.x),
+                    &gps_jacobian(),
+                    &gps_r(&self.tuning.gps),
+                )
             }
         }
     }

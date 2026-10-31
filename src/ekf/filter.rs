@@ -1,6 +1,6 @@
 use nalgebra::{SMatrix, SVector};
 
-use crate::ekf::model::{wrap_pi, Mat5, StateEnum, Vec5};
+use crate::ekf::model::{Mat5, StateEnum, Vec5, wrap_pi};
 
 pub fn update<const M: usize>(
     x: &Vec5,
@@ -13,7 +13,7 @@ pub fn update<const M: usize>(
     let y = z - z_hat;
     let s = h * p * h.transpose() + r;
     let s_inv = s.try_inverse()?;
-    let k =p * h.transpose() * s_inv;
+    let k = p * h.transpose() * s_inv;
 
     let mut x_new = x + k * y;
     x_new[StateEnum::Psi] = wrap_pi(x_new[StateEnum::Psi]);
@@ -27,8 +27,8 @@ pub fn update<const M: usize>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ekf::model::{predict, ProcessNoise, StateMatrix};
-    use crate::ekf::sensors::{gps_h, gps_jacobian, gps_r, GPSNoise, Mat2, Vec2};
+    use crate::ekf::model::{ProcessNoise, StateMatrix, predict};
+    use crate::ekf::sensors::{GPSNoise, Mat2, Vec2, gps_h, gps_jacobian, gps_r};
     use approx::{assert_relative_eq, assert_relative_ne};
 
     fn prior() -> (Vec5, Mat5) {
@@ -39,12 +39,19 @@ mod tests {
 
     #[test]
     fn perfect_measurement_shrinks_cov() {
-        let (x,p) = prior();
+        let (x, p) = prior();
         let z = gps_h(&x);
-        let (xn, pn) = update(&x, &p, &z, &gps_h(&x), &gps_jacobian(), &gps_r(&GPSNoise::default()))
-            .expect("S should be invertible");
+        let (xn, pn) = update(
+            &x,
+            &p,
+            &z,
+            &gps_h(&x),
+            &gps_jacobian(),
+            &gps_r(&GPSNoise::default()),
+        )
+        .expect("S should be invertible");
 
-        assert_relative_eq!(xn, x, epsilon=1e-12);
+        assert_relative_eq!(xn, x, epsilon = 1e-12);
         assert!(pn.at(StateEnum::Pe, StateEnum::Pe) < p.at(StateEnum::Pe, StateEnum::Pe));
         assert!(pn.trace() < p.trace());
     }
@@ -58,8 +65,8 @@ mod tests {
         let r = Mat2::identity() * 4.0;
         let (xn, pn) = update(&x, &p, &z, &gps_h(&x), &gps_jacobian(), &r).unwrap();
 
-        assert_relative_eq!(xn[StateEnum::Pe], 1.0, epsilon=1e-12);
-        assert_relative_eq!(pn.at(StateEnum::Pe, StateEnum::Pe), 2.0, epsilon=1e-12);
+        assert_relative_eq!(xn[StateEnum::Pe], 1.0, epsilon = 1e-12);
+        assert_relative_eq!(pn.at(StateEnum::Pe, StateEnum::Pe), 2.0, epsilon = 1e-12);
     }
 
     #[test]
@@ -67,9 +74,17 @@ mod tests {
         let (x, p) = prior();
         let (x, p) = predict(&x, &p, 0.2, 0.1, &ProcessNoise::default());
         let z = Vec2::new(1.3, -0.4);
-        let (_, pn) = update(&x, &p, &z, &gps_h(&x), &gps_jacobian(), &gps_r(&GPSNoise::default())).unwrap();
+        let (_, pn) = update(
+            &x,
+            &p,
+            &z,
+            &gps_h(&x),
+            &gps_jacobian(),
+            &gps_r(&GPSNoise::default()),
+        )
+        .unwrap();
 
-        assert_relative_eq!(pn, pn.transpose(), epsilon=1e-12);
+        assert_relative_eq!(pn, pn.transpose(), epsilon = 1e-12);
         let min_eig = pn.symmetric_eigenvalues().min();
         assert!(min_eig >= 0.0, "minimum eigenvalue {min_eig}");
     }
@@ -81,7 +96,15 @@ mod tests {
         assert!(p.at(StateEnum::Pn, StateEnum::Psi) > 0.0);
 
         let z = gps_h(&x) + Vec2::new(0.0, 1.0);
-        let (xn, _) = update(&x, &p, &z, &gps_h(&x), &gps_jacobian(), &gps_r(&GPSNoise::default())).unwrap();
+        let (xn, _) = update(
+            &x,
+            &p,
+            &z,
+            &gps_h(&x),
+            &gps_jacobian(),
+            &gps_r(&GPSNoise::default()),
+        )
+        .unwrap();
 
         assert!(xn[StateEnum::Psi] > x[StateEnum::Psi]);
     }
