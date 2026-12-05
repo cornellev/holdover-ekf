@@ -1,9 +1,11 @@
 use zenoh::Wait;
-use zenoh::bytes::Encoding;
 
 use crate::ekf::estimator::{EKF, Tuning};
 use crate::node::{Ingress, step};
-use crate::wire::{GPS_KEY, IMU_KEY, POSE_KEY, SENSOR_KEY, decode_gps, decode_imu, encode_pose};
+use crate::wire::{
+    GPS_KEY, IMU_KEY, POSE_KEY, POSE_WORLD_KEY, SENSOR_KEY, STATE_KEY, decode_gps, decode_imu,
+    encode_pose, encode_pose_world, encode_state,
+};
 
 /// Zenoh's error is `Box<dyn Error>`, which does not convert into `anyhow::Error`.
 fn ze(err: impl std::fmt::Display) -> anyhow::Error {
@@ -15,6 +17,8 @@ fn ze(err: impl std::fmt::Display) -> anyhow::Error {
 pub fn run(session: &zenoh::Session) -> anyhow::Result<()> {
     let subscriber = session.declare_subscriber(SENSOR_KEY).wait().map_err(ze)?;
     let pose = session.declare_publisher(POSE_KEY).wait().map_err(ze)?;
+    let world = session.declare_publisher(POSE_WORLD_KEY).wait().map_err(ze)?;
+    let state = session.declare_publisher(STATE_KEY).wait().map_err(ze)?;
     let mut ekf = EKF::new(Tuning::default());
     tracing::info!(imu = IMU_KEY, gps = GPS_KEY, pose = POSE_KEY, "listening");
 
@@ -46,13 +50,7 @@ pub fn run(session: &zenoh::Session) -> anyhow::Result<()> {
         let Some(pose_msg) = step(&mut ekf, ingress) else {
             continue;
         };
-        let bytes = match encode_pose(&pose_msg) {
-            Ok(bytes) => bytes,
-            Err(err) => {
-                tracing::warn!(%err, "dropping pose");
-                continue;
-            }
-        };
+        let bytes = encode_pose(&pose_msg);
         published += 1;
         if published == 1 || published % 100 == 0 {
             tracing::info!(
@@ -62,10 +60,9 @@ pub fn run(session: &zenoh::Session) -> anyhow::Result<()> {
                 "pose"
             );
         }
-        pose.put(bytes)
-            .encoding(Encoding::APPLICATION_JSON)
-            .wait()
-            .map_err(ze)?;
+        world.put(encode_pose_world(&pose_msg)).wait().map_err(ze)?;
+        state.put(encode_state(&pose_msg)).wait().map_err(ze)?;
+        pose.put(bytes).wait().map_err(ze)?;
     }
 }
 
@@ -173,18 +170,15 @@ mod tests {
             },
         };
         gps_pub
-            .put(encode_gps(&fix(0.0, 0.0, 0.0)).unwrap())
-            .encoding(Encoding::APPLICATION_JSON)
+            .put(encode_gps(&fix(0.0, 0.0, 0.0)))
             .wait()
             .unwrap();
         imu_pub
-            .put(encode_imu(&imu).unwrap())
-            .encoding(Encoding::APPLICATION_JSON)
+            .put(encode_imu(&imu))
             .wait()
             .unwrap();
         gps_pub
-            .put(encode_gps(&fix(1.2, 0.0, 12.0)).unwrap())
-            .encoding(Encoding::APPLICATION_JSON)
+            .put(encode_gps(&fix(1.2, 0.0, 12.0)))
             .wait()
             .unwrap();
 

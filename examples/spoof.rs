@@ -10,7 +10,6 @@ use holdover_ekf::ekf::model::wrap_pi;
 use holdover_ekf::wire::{GPS_KEY, GpsPosition, IMU_KEY, Imu6, Vec3, encode_gps, encode_imu};
 use map_3d::{Ellipsoid, enu2geodetic};
 use zenoh::Wait;
-use zenoh::bytes::Encoding;
 
 const LAT0: f64 = 37.4;
 const LON0: f64 = -122.1;
@@ -91,15 +90,13 @@ fn main() -> anyhow::Result<()> {
             },
         };
         imu_pub
-            .put(encode_imu(&imu)?)
-            .encoding(Encoding::APPLICATION_JSON)
+            .put(encode_imu(&imu))
             .wait()
             .map_err(ze)?;
 
         if k % GPS_EVERY == 0 {
             gps_pub
-                .put(encode_gps(&fix(t, east, north))?)
-                .encoding(Encoding::APPLICATION_JSON)
+                .put(encode_gps(&fix(t, east, north)))
                 .wait()
                 .map_err(ze)?;
             n_gps += 1;

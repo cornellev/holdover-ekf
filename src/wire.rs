@@ -1,8 +1,11 @@
+use prost::Message;
 use serde::{Deserialize, Serialize};
 
 pub const IMU_KEY: &str = "cev/sensors/imu";
 pub const GPS_KEY: &str = "cev/sensors/gps/position";
 pub const POSE_KEY: &str = "cev/localization/pose";
+pub const POSE_WORLD_KEY: &str = "cev/sensors/pose_world";
+pub const STATE_KEY: &str = "cev/vehicle/state";
 pub const SENSOR_KEY: &str = "cev/sensors/**";
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
@@ -46,14 +49,14 @@ pub struct Pose {
 
 #[derive(Debug)]
 pub enum DecodeError {
-    Json(serde_json::Error),
+    Proto(&'static str),
     NonFinite,
 }
 
 impl std::fmt::Display for DecodeError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            DecodeError::Json(err) => write!(f, "{err}"),
+            DecodeError::Proto(what) => write!(f, "bad {what}"),
             DecodeError::NonFinite => write!(f, "non-finite number"),
         }
     }
@@ -61,40 +64,144 @@ impl std::fmt::Display for DecodeError {
 
 impl std::error::Error for DecodeError {}
 
-pub fn encode_imu(imu: &Imu6) -> Result<Vec<u8>, serde_json::Error> {
-    serde_json::to_vec(imu)
+fn stamp_ns(t: f64) -> u64 {
+    if t.is_finite() && t > 0.0 {
+        (t * 1e9) as u64
+    } else {
+        0
+    }
 }
 
-pub fn encode_gps(gps: &GpsPosition) -> Result<Vec<u8>, serde_json::Error> {
-    serde_json::to_vec(gps)
+fn pose2(pose: &Pose) -> cev_interfaces::Pose2 {
+    cev_interfaces::Pose2 {
+        position: Some(cev_interfaces::Point2 {
+            x: pose.location.x,
+            y: pose.location.y,
+        }),
+        heading: pose.heading,
+    }
 }
 
-pub fn encode_pose(pose: &Pose) -> Result<Vec<u8>, serde_json::Error> {
-    serde_json::to_vec(pose)
+fn header(frame_id: &str) -> cev_interfaces::Header {
+    cev_interfaces::Header {
+        stamp_ns: std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(0),
+        frame_id: frame_id.into(),
+        seq: 0,
+    }
+}
+
+pub fn encode_imu(imu: &Imu6) -> Vec<u8> {
+    cev_interfaces::Imu {
+        stamp_ns: stamp_ns(imu.t),
+        linear_acceleration: Some(cev_interfaces::Vector3 {
+            x: imu.accel.x,
+            y: imu.accel.y,
+            z: imu.accel.z,
+        }),
+        angular_velocity: Some(cev_interfaces::Vector3 {
+            x: imu.gyro.x,
+            y: imu.gyro.y,
+            z: imu.gyro.z,
+        }),
+    }
+    .encode_to_vec()
+}
+
+pub fn encode_gps(gps: &GpsPosition) -> Vec<u8> {
+    cev_interfaces::GpsFix {
+        header: Some(cev_interfaces::Header {
+            stamp_ns: stamp_ns(gps.t),
+            frame_id: "wgs84".into(),
+            seq: 0,
+        }),
+        position: Some(cev_interfaces::GeoPoint {
+            latitude_deg: gps.lat,
+            longitude_deg: gps.lon,
+            altitude_m: Some(gps.alt),
+        }),
+    }
+    .encode_to_vec()
+}
+
+pub fn encode_pose(pose: &Pose) -> Vec<u8> {
+    cev_interfaces::Pose2Stamped {
+        header: Some(header("world")),
+        pose: Some(pose2(pose)),
+        z_m: Some(0.0),
+    }
+    .encode_to_vec()
+}
+
+/// Lidar mount is not applied. This pose is the rear axle.
+pub fn encode_pose_world(pose: &Pose) -> Vec<u8> {
+    let half = pose.heading / 2.0;
+    cev_interfaces::Transform {
+        header: Some(header("world")),
+        translation: Some(cev_interfaces::Vector3 {
+            x: pose.location.x,
+            y: pose.location.y,
+            z: 0.0,
+        }),
+        rotation: Some(cev_interfaces::Quaternion {
+            x: 0.0,
+            y: 0.0,
+            z: half.sin(),
+            w: half.cos(),
+        }),
+    }
+    .encode_to_vec()
+}
+
+/// Speed and steering stay 0. This filter does not estimate them.
+pub fn encode_state(pose: &Pose) -> Vec<u8> {
+    cev_interfaces::VehicleState {
+        header: Some(header("world")),
+        pose: Some(pose2(pose)),
+        speed_mps: 0.0,
+        steering_rad: 0.0,
+    }
+    .encode_to_vec()
 }
 
 pub fn decode_imu(bytes: &[u8]) -> Result<Imu6, DecodeError> {
-    let imu: Imu6 = serde_json::from_slice(bytes).map_err(DecodeError::Json)?;
+    let msg = cev_interfaces::Imu::decode(bytes).map_err(|_| DecodeError::Proto("imu"))?;
+    let accel = msg.linear_acceleration.ok_or(DecodeError::Proto("imu accel"))?;
+    let gyro = msg.angular_velocity.ok_or(DecodeError::Proto("imu gyro"))?;
+    let imu = Imu6 {
+        t: msg.stamp_ns as f64 / 1e9,
+        gyro: Vec3 { x: gyro.x, y: gyro.y, z: gyro.z },
+        accel: Vec3 { x: accel.x, y: accel.y, z: accel.z },
+    };
     finite(&[
-        imu.t,
-        imu.gyro.x,
-        imu.gyro.y,
-        imu.gyro.z,
-        imu.accel.x,
-        imu.accel.y,
-        imu.accel.z,
+        imu.t, imu.gyro.x, imu.gyro.y, imu.gyro.z, imu.accel.x, imu.accel.y, imu.accel.z,
     ])?;
     Ok(imu)
 }
 
 pub fn decode_gps(bytes: &[u8]) -> Result<GpsPosition, DecodeError> {
-    let gps: GpsPosition = serde_json::from_slice(bytes).map_err(DecodeError::Json)?;
+    let msg = cev_interfaces::GpsFix::decode(bytes).map_err(|_| DecodeError::Proto("gps"))?;
+    let point = msg.position.ok_or(DecodeError::Proto("gps position"))?;
+    let gps = GpsPosition {
+        t: msg.header.map(|h| h.stamp_ns as f64 / 1e9).unwrap_or(0.0),
+        lat: point.latitude_deg,
+        lon: point.longitude_deg,
+        alt: point.altitude_m.unwrap_or(0.0),
+    };
     finite(&[gps.t, gps.lat, gps.lon, gps.alt])?;
     Ok(gps)
 }
 
 pub fn decode_pose(bytes: &[u8]) -> Result<Pose, DecodeError> {
-    let pose: Pose = serde_json::from_slice(bytes).map_err(DecodeError::Json)?;
+    let msg = cev_interfaces::Pose2Stamped::decode(bytes).map_err(|_| DecodeError::Proto("pose"))?;
+    let body = msg.pose.ok_or(DecodeError::Proto("pose"))?;
+    let point = body.position.ok_or(DecodeError::Proto("pose position"))?;
+    let pose = Pose {
+        location: Location { x: point.x, y: point.y },
+        heading: body.heading,
+    };
     finite(&[pose.location.x, pose.location.y, pose.heading])?;
     Ok(pose)
 }
@@ -111,19 +218,6 @@ fn finite(values: &[f64]) -> Result<(), DecodeError> {
 mod tests {
     use super::*;
     use approx::assert_relative_eq;
-
-    /// Same private field names as `pure_pursuit::loc::Pose`.
-    #[derive(Debug, Deserialize)]
-    struct PursuitLocation {
-        x: f64,
-        y: f64,
-    }
-
-    #[derive(Debug, Deserialize)]
-    struct PursuitPose {
-        location: PursuitLocation,
-        heading: f64,
-    }
 
     fn imu() -> Imu6 {
         Imu6 {
@@ -156,12 +250,7 @@ mod tests {
             location: Location { x: 1.5, y: -2.0 },
             heading: 0.3,
         };
-        let bytes = encode_pose(&pose).unwrap();
-        let pursuit: PursuitPose = serde_json::from_slice(&bytes).unwrap();
-        assert_relative_eq!(pursuit.location.x, 1.5);
-        assert_relative_eq!(pursuit.location.y, -2.0);
-        assert_relative_eq!(pursuit.heading, 0.3);
-        let round = decode_pose(&bytes).unwrap();
+        let round = decode_pose(&encode_pose(&pose)).unwrap();
         assert_relative_eq!(round.location.x, pose.location.x);
         assert_relative_eq!(round.location.y, pose.location.y);
         assert_relative_eq!(round.heading, pose.heading);
@@ -169,19 +258,27 @@ mod tests {
 
     #[test]
     fn imu_and_gps_round_trip() {
-        let imu_bytes = encode_imu(&imu()).unwrap();
-        let gps_bytes = encode_gps(&gps()).unwrap();
-        assert_eq!(decode_imu(&imu_bytes).unwrap(), imu());
-        assert_eq!(decode_gps(&gps_bytes).unwrap(), gps());
+        let imu = imu();
+        let gps = gps();
+        let back_imu = decode_imu(&encode_imu(&imu)).unwrap();
+        let back_gps = decode_gps(&encode_gps(&gps)).unwrap();
+        assert_relative_eq!(back_imu.t, imu.t);
+        assert_eq!(back_imu.gyro, imu.gyro);
+        assert_eq!(back_imu.accel, imu.accel);
+        assert_relative_eq!(back_gps.lat, gps.lat);
+        assert_relative_eq!(back_gps.lon, gps.lon);
+        assert_relative_eq!(back_gps.alt, gps.alt);
     }
 
     #[test]
-    fn rejects_bad_json_and_non_finite() {
+    fn rejects_bad_bytes_and_non_finite() {
         assert!(decode_imu(b"{").is_err());
         assert!(decode_gps(b"[]").is_err());
-        let overflow = br#"{"t":1e309,"gyro":{"x":0,"y":0,"z":0},"accel":{"x":0,"y":0,"z":0}}"#;
-        assert!(decode_imu(overflow).is_err());
-        let overflow_gps = br#"{"t":0,"lat":1e309,"lon":0,"alt":0}"#;
-        assert!(decode_gps(overflow_gps).is_err());
+        let mut bad = imu();
+        bad.accel.x = f64::INFINITY;
+        assert!(decode_imu(&encode_imu(&bad)).is_err());
+        let mut bad_gps = gps();
+        bad_gps.lat = f64::NAN;
+        assert!(decode_gps(&encode_gps(&bad_gps)).is_err());
     }
 }
